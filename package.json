@@ -1,0 +1,57 @@
+{
+  "name": "browser-tab-monitor",
+  "version": "1.1.0",
+  "description": "Browser Tab Monitor (Windows Edition) - by PCMEMO",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win --x64",
+    "build:win-arm": "electron-builder --win --arm64",
+    "build:all": "electron-builder --win --x64 --arm64"
+  },
+  "build": {
+    "appId": "com.pcmemo.browsertabmonitor",
+    "productName": "Browser Tab Monitor",
+    "copyright": "Copyright © 2024 PCMEMO",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "files": [
+      "main.js",
+      "renderer.js",
+      "index.html",
+      "style.css",
+      "package.json"
+    ]
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^30.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "allowScripts": {
+    "electron@30.5.1": true
+  }
+}
