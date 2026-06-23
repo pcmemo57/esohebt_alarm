@@ -373,8 +373,8 @@ function renderLogs() {
         return;
     }
     
-    el.logList.innerHTML = alertHistory.map(a => `
-        <div class="tab-item" style="border-left: 3px solid #00bcd4; padding-left: 10px;">
+    el.logList.innerHTML = alertHistory.map((a, index) => `
+        <div class="tab-item" style="border-left: 3px solid #00bcd4; padding-left: 10px; cursor: pointer; transition: background 0.2s;" title="Tıklayarak bu sekmeyi öne getirin" onclick="focusTab(${index})" onmouseover="this.style.background='rgba(0,188,212,0.1)'" onmouseout="this.style.background='transparent'">
             <div class="tab-info">
                 <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
                     <span style="font-size:11px; color:#ce93d8; font-weight:bold;">${a.browser}</span>
@@ -388,6 +388,13 @@ function renderLogs() {
         </div>
     `).join('');
 }
+
+window.focusTab = function(index) {
+    const a = alertHistory[index];
+    if (a) {
+        ipcRenderer.send('focus-tab', { browser: a.browser, title: a.title });
+    }
+};
 
 // ─── Audio Synthesis ──────────────────────────────────────────────────────────
 function playSound(type) {

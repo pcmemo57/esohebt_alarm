@@ -56,8 +56,9 @@ ipcMain.handle('get-hwid', async () => {
 const sysRoot = process.env.SystemRoot || 'C:\\Windows';
 const psPath = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
-// ─── NATIVE C# SCANNER (EnumWindows) ────────────────────────────────────────
+// ─── NATIVE C# SCANNER (EnumWindows + UIA) ──────────────────────────────────
 let scannerExePath = null;
+let focuserExePath = null;
 let nativeCompileFailed = false;
 
 function compileNativeScanner() {
@@ -208,8 +209,116 @@ class TabScanner {
     } else {
       log('UIA C# Scanner successfully compiled to: ' + exeFile);
       scannerExePath = exeFile;
+      compileFocuser(cscExe, uiaClient, uiaTypes);
     }
   });
+}
+
+function compileFocuser(cscExe, uiaClient, uiaTypes) {
+    const csCode = `
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows.Automation;
+using System.Threading;
+
+class TabFocuser {
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    const int SW_RESTORE = 9;
+
+    static bool found = false;
+    static string targetBrowser = "";
+    static string targetTitle = "";
+
+    static void FindAndSelectTab(AutomationElement element, int depth) {
+        if (depth > 7 || element == null || found) return;
+        AutomationElement child = null;
+        try { child = TreeWalker.RawViewWalker.GetFirstChild(element); } catch { return; }
+        
+        while (child != null && !found) {
+            try {
+                int controlType = child.Current.ControlType.Id;
+                if (controlType == ControlType.TabItem.Id) {
+                    string title = child.Current.Name;
+                    if (title != null && title.Contains(targetTitle)) {
+                        try {
+                            SelectionItemPattern sel = child.GetCurrentPattern(SelectionItemPattern.Pattern) as SelectionItemPattern;
+                            if (sel != null) sel.Select();
+                        } catch {
+                            try {
+                                InvokePattern inv = child.GetCurrentPattern(InvokePattern.Pattern) as InvokePattern;
+                                if (inv != null) inv.Invoke();
+                            } catch {}
+                        }
+                        found = true;
+                        return;
+                    }
+                } else if (controlType != ControlType.Document.Id && controlType != ControlType.Pane.Id) {
+                    FindAndSelectTab(child, depth + 1);
+                } else if (controlType == ControlType.Pane.Id) {
+                    FindAndSelectTab(child, depth + 1);
+                }
+            } catch {}
+            try { child = TreeWalker.RawViewWalker.GetNextSibling(child); } catch { child = null; }
+        }
+    }
+
+    static bool EnumTheWindows(IntPtr hWnd, IntPtr lParam) {
+        if (found || !IsWindowVisible(hWnd)) return true;
+        
+        uint processId;
+        GetWindowThreadProcessId(hWnd, out processId);
+        
+        try {
+            Process p = Process.GetProcessById((int)processId);
+            string pName = p.ProcessName.ToLower();
+            
+            string browser = "";
+            if (pName.Contains("msedge") || pName.Contains("edge")) browser = "Edge";
+            else if (pName.Contains("chrome")) browser = "Chrome";
+            else if (pName.Contains("brave")) browser = "Brave";
+            else if (pName.Contains("firefox")) browser = "Firefox";
+            else if (pName.Contains("opera")) browser = "Opera";
+            
+            if (browser.ToLower() == targetBrowser) {
+                AutomationElement windowElement = AutomationElement.FromHandle(hWnd);
+                FindAndSelectTab(windowElement, 0);
+                if (found) {
+                    ShowWindow(hWnd, SW_RESTORE);
+                    SetForegroundWindow(hWnd);
+                    return false;
+                }
+            }
+        } catch {}
+        
+        return true;
+    }
+
+    static void Main(string[] args) {
+        if (args.Length < 2) return;
+        targetBrowser = args[0].ToLower();
+        targetTitle = args[1];
+        EnumWindows(EnumTheWindows, IntPtr.Zero);
+    }
+}
+    `;
+
+    const workDir = os.tmpdir();
+    const csFile = path.join(workDir, 'btm_focuser_uia.cs');
+    const exeFile = path.join(workDir, 'btm_focuser_uia.exe');
+
+    try {
+        fs.writeFileSync(csFile, csCode, 'utf8');
+        exec(`"${cscExe}" /out:"${exeFile}" /r:"${uiaClient}" /r:"${uiaTypes}" "${csFile}"`, (err) => {
+            if (!err) focuserExePath = exeFile;
+        });
+    } catch(e) {}
 }
 
 // ─── TAB FETCHING LOGIC ─────────────────────────────────────────────
@@ -345,4 +454,11 @@ ipcMain.handle('get-tabs', async () => {
   } finally {
     isFetching = false;
   }
+});
+
+ipcMain.on('focus-tab', (event, { browser, title }) => {
+    if (focuserExePath) {
+        // Need to escape quotes in arguments if any, but spawn array args handles it natively
+        spawn(focuserExePath, [browser, title], { detached: true, windowsHide: true }).unref();
+    }
 });
